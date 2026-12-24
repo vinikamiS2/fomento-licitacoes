@@ -1,0 +1,4 @@
+/* Só no aplicativo de tela cheia: faixa verde sob o relógio do iPhone e aviso de versão nova. */
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top);background:var(--marca);z-index:3}
+#novo{position:fixed;left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));bottom:calc(72px + env(safe-area-inset-bottom));z-index:2;display:flex;gap:12px;align-items:center;justify-content:space-between;max-width:560px;margin:auto;padding:10px 10px 10px 16px;border:1px solid var(--borda);border-radius:14px;background:var(--papel);box-shadow:0 6px 24px #0003}
+#novo button{flex:none}
