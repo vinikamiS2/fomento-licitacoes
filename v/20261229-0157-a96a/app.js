@@ -103,7 +103,44 @@ function filtrarInt() {
 // Licitações. Cada linha do arquivo é uma lista de valores, na ordem de COLUNAS; nomes repetidos são números das tabelas.
 const COLUNAS = {cnpj: 0, ano: 1, seq: 2, uf: 3, cidade: 4, orgao: 5, unidade: 6, tipo: 7, modalidade: 8, esfera: 9, valor: 10, estado: 11, prazo: 12, numero: 13, objeto: 14, extra: 15, lida: 16, sumiu: 17}, K = COLUNAS;
 const ESFERA = {M: 'Municipal', E: 'Estadual', F: 'Federal', D: 'Distrital', N: 'Esfera não informada'};
-let lic = null, buscaDe = [], tab = null, baixa = null;
+let lic = null, buscaDe = [], tab = null, baixa = null, municipios = [];
+/** Filtro com várias opções: caixas de marcar, busca nas listas longas e as marcadas no começo. opcoes() devolve [valor, texto]. */
+const MOSTRA = 100;
+function escolha(raiz, todas, opcoes) {
+  const nome = raiz.querySelector('summary span').textContent, resumo = raiz.querySelector('.marcado'), painel = novo('div', '', 'painel'), rotulo = novo('label', `Procurar em ${nome}`), busca = novo('input'), lista = novo('div', '', 'opcoes'), conta = novo('p', '', 'nota'), limpar = novo('button', 'Limpar', 'leve');
+  const marcados = new Map(), eu = {raiz, nome, marcados, valores: () => [...marcados.keys()]};
+  busca.type = 'search'; busca.autocomplete = 'off'; limpar.type = 'button'; conta.setAttribute('role', 'status'); rotulo.append(busca); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', nome);
+  const avisa = () => { eu.mostrar(); raiz.dispatchEvent(new Event('input', {bubbles: true})); };
+  eu.mostrar = () => { resumo.textContent = !marcados.size ? todas : marcados.size === 1 ? [...marcados.values()][0] : `${marcados.size} marcados`; limpar.hidden = !marcados.size; };
+  eu.listar = () => {
+    const tudo = opcoes(), t = simples(busca.value).trim(), tem = new Set(tudo.map(o => o[0])), fora = [...marcados].filter(([v]) => !tem.has(v));
+    const base = [...fora, ...tudo], achou = t ? base.filter(o => simples(o[1]).includes(t)).sort((a, b) => simples(b[1]).startsWith(t) - simples(a[1]).startsWith(t)) : [...base.filter(o => marcados.has(o[0])), ...base.filter(o => !marcados.has(o[0]))];
+    rotulo.hidden = base.length <= 12; const ver = achou.slice(0, Math.max(MOSTRA, t ? 0 : marcados.size));
+    lista.replaceChildren(...ver.map(([v, texto]) => { const l = novo('label', '', 'opcao'), i = novo('input'); i.type = 'checkbox'; i.value = v; i.dataset.texto = texto; i.checked = marcados.has(v); l.append(i, novo('span', texto)); return l; }));
+    conta.textContent = !achou.length ? 'Nenhuma opção com esse nome.' : achou.length > ver.length ? `Aparecem ${ver.length} de ${achou.length.toLocaleString('pt-BR')}. Escreva o nome para achar as outras.` : '';
+  };
+  eu.tirar = v => { marcados.delete(v); for (const i of lista.querySelectorAll('input')) if (i.value === v) i.checked = false; avisa(); };
+  eu.zerar = () => { marcados.clear(); busca.value = ''; eu.mostrar(); if (raiz.open) eu.listar(); };
+  busca.oninput = e => { e.stopPropagation(); eu.listar(); }; busca.onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+  lista.oninput = e => { e.stopPropagation(); const i = e.target; if (i.checked) marcados.set(i.value, i.dataset.texto); else marcados.delete(i.value); avisa(); };
+  limpar.onclick = () => { eu.zerar(); avisa(); raiz.querySelector('summary').focus(); };
+  raiz.addEventListener('toggle', () => { if (raiz.open) { busca.value = ''; eu.listar(); } });
+  raiz.onkeydown = e => { if (e.key === 'Escape' && raiz.open) { e.preventDefault(); raiz.open = false; raiz.querySelector('summary').focus(); } };
+  painel.append(rotulo, conta, lista, limpar); raiz.append(painel); eu.mostrar(); return eu;
+}
+/** As opções marcadas, acima da lista. Tocar em uma tira só ela. */
+function etiquetar(ul, escolhas, depois) {
+  ul.replaceChildren(...escolhas.flatMap(e => [...e.marcados].map(([v, texto]) => {
+    const li = novo('li'), b = novo('button', texto, 'etiqueta'); b.type = 'button'; b.setAttribute('aria-label', `Tirar ${e.nome}: ${texto}`);
+    b.onclick = () => { const n = [...ul.children].indexOf(li); e.tirar(v); etiquetar(ul, escolhas, depois); (ul.children[Math.min(n, ul.children.length - 1)]?.firstChild || depois).focus(); }; li.append(b); return li;
+  })));
+}
+const ESCOLHAS = {
+  cidade: escolha($('#lic-cidade'), 'Todos', () => { const ufs = marcadas('ufs-lic'); return municipios.filter(m => !ufs.size || ufs.has(m[1])).map(([i, uf]) => [`${tab.cidade[i]}/${uf}`, `${tab.cidade[i]}, ${uf}`]); }),
+  esfera: escolha($('#lic-esfera'), 'Todas', () => ['M', 'E', 'F', 'D', 'N'].map(e => [e, e === 'N' ? 'Não informada pelo PNCP' : ESFERA[e]])),
+  modalidade: escolha($('#lic-modalidade'), 'Todas', () => R.opcoes['lic-modalidade'].map(m => [m, m])),
+};
+const ESTADOS_LIC = {nome: 'Estado', get marcados() { return new Map([...marcadas('ufs-lic')].map(u => [u, u])); }, tirar(u) { $('#ufs-lic-' + u).click(); }};
 const idLic = l => `${l[K.cnpj]}-1-${String(l[K.seq]).padStart(6, '0')}/${l[K.ano]}`;
 const limpo = t => simples(t).replace(/[^a-z0-9]+/g, ' ').trim().replaceAll('mao de obra', 'maodeobra');
 const respirar = () => new Promise(ok => setTimeout(ok));
@@ -119,7 +156,7 @@ function baixarLic() {
         for (let j = 0; j < linhas.length; j++) { juntas.push(linhas[j]); busca.push(limpo(linhas[j][K.objeto] + ' ' + linhas[j][K.extra])); if (j % 1500 === 1499) await respirar(); }
         barra.value = (i + 1) / partes.length * 100;
       }
-      if (juntas.length !== R.licitacoes) throw Error('contagem'); lic = juntas; buscaDe = busca; tab.simples = tab.cidade.map(limpo); caixa.hidden = true; await filtrarLic();
+      if (juntas.length !== R.licitacoes) throw Error('contagem'); lic = juntas; buscaDe = busca; municipios = [...new Map(lic.map(l => [l[K.cidade] + l[K.uf], [l[K.cidade], l[K.uf]]])).values()].map(m => [limpo(tab.cidade[m[0]]), m]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1][1] < b[1][1] ? -1 : 1).map(m => m[1]); if (ESCOLHAS.cidade.raiz.open) ESCOLHAS.cidade.listar(); caixa.hidden = true; await filtrarLic();
     } catch { baixa = null; texto.textContent = 'A lista não baixou inteira. Confira a internet e tente de novo.'; $('#de-novo').hidden = false; }
   })();
 }
@@ -145,18 +182,19 @@ let pedido = 0;
 async function filtrarLic() {
   if (!lic) return; const meu = ++pedido; let min, max; $('#lic-erro').textContent = '';
   try { min = dinheiro(valor('lic-minimo')); max = dinheiro(valor('lic-maximo')); } catch (x) { $('#lic-erro').textContent = x.message; return; }
-  const agora = brasilia(), v = {esf: valor('lic-esfera'), mod: valor('lic-modalidade'), ordem: valor('lic-ordem')}, ufs = marcadas('ufs-lic'), limite = valor('lic-prazo') === '' ? '' : brasilia(+valor('lic-prazo')).slice(0, 10) + 'T23:59:59';
-  const grupos = interpretar(valor('lic-texto')), padroes = grupos.map(g => new RegExp(g.map(frase).join('|'))), pedidas = valor('lic-cidade').split(',').map(limpo).filter(Boolean), nomes = new Set(tab.simples);
-  const cidades = pedidas.length ? new Set(tab.simples.flatMap((n, i) => pedidas.some(c => nomes.has(c) ? n === c : n.startsWith(c)) ? [i] : [])) : null, mod = v.mod ? tab.modalidade.indexOf(v.mod) : -1;
+  const agora = brasilia(), ordem = valor('lic-ordem'), ufs = marcadas('ufs-lic'), limite = valor('lic-prazo') === '' ? '' : brasilia(+valor('lic-prazo')).slice(0, 10) + 'T23:59:59';
+  const grupos = interpretar(valor('lic-texto')), padroes = grupos.map(g => new RegExp(g.map(frase).join('|')));
+  const {cidade, esfera, modalidade} = ESCOLHAS, cidades = cidade.marcados, esferas = esfera.marcados, mods = new Set(modalidade.valores().map(m => tab.modalidade.indexOf(m)));
+  etiquetar($('#etiquetas'), [ESTADOS_LIC, cidade, esfera, modalidade], $('#licitacoes .conta'));
   const lista = []; let semValor = 0, abertas = 0, relogio = performance.now();
   for (let i = 0; i < lic.length; i++) {
     if (i % 200 === 199 && performance.now() - relogio > 12) { await respirar(); if (meu !== pedido) return; relogio = performance.now(); }
     const l = lic[i]; if (l[K.prazo] < agora) continue; abertas++;
-    if (ufs.size && !ufs.has(l[K.uf]) || cidades && !cidades.has(l[K.cidade]) || v.esf && l[K.esfera] !== v.esf || mod >= 0 && l[K.modalidade] !== mod || limite && l[K.prazo] > limite || !padroes.every(p => p.test(buscaDe[i]))) continue;
+    if (ufs.size && !ufs.has(l[K.uf]) || cidades.size && !cidades.has(`${tab.cidade[l[K.cidade]]}/${l[K.uf]}`) || esferas.size && !esferas.has(l[K.esfera]) || mods.size && !mods.has(l[K.modalidade]) || limite && l[K.prazo] > limite || !padroes.every(p => p.test(buscaDe[i]))) continue;
     if ((min !== null || max !== null) && !l[K.estado]) { if (l[K.valor] === null) { semValor++; continue; } if (min !== null && l[K.valor] < min || max !== null && l[K.valor] > max) continue; }
     lista.push(l);
   }
-  const certo = l => l[K.estado] ? 0 : l[K.valor] || 0; lista.sort((a, b) => (v.ordem ? certo(b) - certo(a) : 0) || (a[K.prazo] < b[K.prazo] ? -1 : a[K.prazo] > b[K.prazo] ? 1 : 0));
+  const certo = l => l[K.estado] ? 0 : l[K.valor] || 0; lista.sort((a, b) => (ordem === 'valor' ? certo(b) - certo(a) : ordem === 'menor' ? (certo(a) || Infinity) - (certo(b) || Infinity) || 0 : 0) || (a[K.prazo] < b[K.prazo] ? -1 : a[K.prazo] > b[K.prazo] ? 1 : 0));
   $('#licitacoes .conta').textContent = lista.length ? lista.length === abertas ? plural(abertas, 'licitação aberta', 'licitações abertas') : `${lista.length.toLocaleString('pt-BR')} de ${plural(abertas, 'licitação aberta', 'licitações abertas')}` : 'Nenhuma licitação com esses filtros.';
   $('#parecidas').textContent = grupos.some(g => g.length > 1) ? 'Procurando também por: ' + grupos.filter(g => g.length > 1).map(g => g.join(', ')).join('; ') + '.' : '';
   $('#sem-valor').textContent = semValor ? `${plural(semValor, 'licitação ficou', 'licitações ficaram')} de fora porque o PNCP não informa o valor.` : '';
@@ -185,16 +223,17 @@ for (const a of todos('nav a')) a.onclick = e => { e.preventDefault(); if (a.has
 $('#pular').onclick = e => { e.preventDefault(); $(`#${atual} h2`).focus(); };
 addEventListener('popstate', () => abrirAba()); addEventListener('hashchange', () => abrirAba());
 for (const caixa of ['ufs-nac', 'ufs-lic']) $('#' + caixa).append(...R.ufs.map(uf => { const l = novo('label', uf, 'uf'), i = novo('input'); i.type = 'checkbox'; i.value = uf; i.id = `${caixa}-${uf}`; l.append(i); return l; }));
-for (const [id, lista] of Object.entries(R.opcoes)) $('#' + id).append(...lista.map(x => new Option(x, x)));
+for (const [id, lista] of Object.entries(R.opcoes)) if (id !== 'lic-modalidade') $('#' + id).append(...lista.map(x => new Option(x, x)));
 for (const aba of Object.keys(FILTRAR)) {
-  const f = $(`#${aba} form`); let espera; const contar = () => { const n = [...f.querySelectorAll('.campos input:not([type=checkbox]), .campos select')].filter(e => e.value).length + f.querySelectorAll('.campos input:checked').length; f.querySelector('.quantos').textContent = n ? ` (${n})` : ''; };
+  const f = $(`#${aba} form`); let espera; const minhas = Object.values(ESCOLHAS).filter(e => f.contains(e.raiz)), contar = () => { const n = [...f.querySelectorAll('.campos input:not([type=checkbox]), .campos select')].filter(e => e.value && !e.closest('.escolha')).length + [...f.querySelectorAll('.campos input:checked')].filter(e => !e.closest('.escolha')).length + minhas.reduce((n, e) => n + e.marcados.size, 0); f.querySelector('.quantos').textContent = n ? ` (${n})` : ''; };
   f.onsubmit = e => { e.preventDefault(); document.activeElement.blur(); };
   f.oninput = e => { contar(); clearTimeout(espera); espera = setTimeout(FILTRAR[aba], /text|search/.test(e.target.type) ? 300 : 0); };
-  f.querySelector('.limpar').onclick = () => { f.reset(); contar(); FILTRAR[aba](); };
+  f.querySelector('.limpar').onclick = () => { f.reset(); for (const e of minhas) e.zerar(); contar(); FILTRAR[aba](); };
 }
 $('#atualizado').textContent = `Licitações: ${R.quando}. Fomento: ${R.fomento}.`;
 const idade = Math.floor((Date.now() / 1000 - R.em) / 86400);
 if (idade >= 8) { $('#velho').hidden = false; $('#velho').textContent = `Estes dados têm ${idade} dias. Licitações novas não estão aqui: peça uma nova versão ou use o app no computador.`; }
+$('#ufs-lic').addEventListener('input', () => { const ufs = marcadas('ufs-lic'), c = ESCOLHAS.cidade; if (ufs.size) for (const v of c.valores()) if (!ufs.has(v.slice(-2))) c.marcados.delete(v); c.mostrar(); if (c.raiz.open) c.listar(); });
 abrirAba();
 (async () => {
   for (const [nome, aba, por] of [['nacional.json', 'fomento', d => { nacional = d.map(o => ({...o, onde: simples([o.titulo, o.fonte, o.grupo, o.dinheiro, o.quem?.texto].join(' '))})); }], ['internacional.json', 'internacional', d => { fora = d.map(o => ({...o, onde: simples([o.titulo, o.origem, o.fonte, o.dinheiro, o.condicao.tipo, o.busca, o.nota].join(' '))})).sort((a, b) => LUGAR[a.condicao.tipo] - LUGAR[b.condicao.tipo] || ((a.prazo?.data || '9999') < (b.prazo?.data || '9999') ? -1 : 1)); }]]) {
